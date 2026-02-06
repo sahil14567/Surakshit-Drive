@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Surakshit Drive Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav>
+        <h2>Surakshit Drive Dashboard</h2>
+        <div>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h1>Welcome, <span id="username">User</span>!</h1>
+
+        <!-- Profile Card -->
+        <div class="card">
+            <h3>Profile Info</h3>
+            <p>Name: <span id="profileName">Loading...</span></p>
+            <p>Email: <span id="profileEmail">Loading...</span></p>
+        </div>
+
+        <!-- File Management Cards -->
+        <div class="feature-cards">
+
+            <!-- Upload Card -->
+            <div class="card">
+                <h3>Upload File</h3>
+                <form id="uploadForm">
+                    <input type="file" id="fileInput" name="file" required><br><br>
+                    <button type="button" id="voiceBtn">🎤 Speak Passphrase</button>
+                    <div>Recognized Passphrase: <span id="recognizedPass">—</span></div><br>
+                    <button type="submit">Upload & Encrypt</button>
+                </form>
+            </div>
+
+            <!-- Manage / Download Files Card -->
+            <div class="card">
+                <h3>Your Files</h3>
+                <ul id="fileList">
+                    <!-- Files will be dynamically inserted here -->
+                </ul>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // Fetch session data from backend
+        fetch('/get-user-data')
+            .then(res => res.json())
+            .then(data => {
+                if(data.username && data.email){
+                    document.getElementById('username').innerText = data.username;
+                    document.getElementById('profileName').innerText = data.username;
+                    document.getElementById('profileEmail').innerText = data.email;
+                }
+            })
+            .catch(err => console.error(err));
+
+        // ----------------- Upload with Voice Passphrase -----------------
+        let lastPass = '';
+
+        document.getElementById('voiceBtn').addEventListener('click', () => {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                alert('Voice API not supported. Type manually.');
+                return;
+            }
+            const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            const rec = new Recognition();
+            rec.lang = 'en-IN';
+            rec.interimResults = false;
+            rec.maxAlternatives = 1;
+            rec.start();
+            document.getElementById('recognizedPass').innerText = 'Listening...';
+
+            rec.onresult = e => {
+                const text = e.results[0][0].transcript.trim();
+                lastPass = text;
+                document.getElementById('recognizedPass').innerText = text;
+            };
+            rec.onerror = e => {
+                document.getElementById('recognizedPass').innerText = 'Error: ' + (e.error || 'unknown');
+            };
+        });
+
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fileInput = document.getElementById('fileInput');
+            if (!fileInput.files.length) return alert('Select a file');
+            if (!lastPass) {
+                const manual = prompt('No voice detected. Type passphrase:');
+                if (!manual) return alert('Passphrase required');
+                lastPass = manual;
+            }
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+            formData.append('passphrase', lastPass);
+
+            const res = await fetch('/upload', { method: 'POST', body: formData });
+            const data = await res.json().catch(() => ({ error: 'Upload failed' }));
+            if (data.success) {
+                alert('File uploaded & encrypted');
+                lastPass = '';
+                loadFiles(); // refresh file list
+            } else {
+                alert(data.error || 'Upload failed');
+            }
+        });
+
+        // ----------------- Load & Download Files -----------------
+        async function loadFiles() {
+            const res = await fetch('/files');
+            const files = await res.json();
+            const list = document.getElementById('fileList');
+            list.innerHTML = '';
+
+            files.forEach(f => {
+                const li = document.createElement('li');
+                li.innerHTML = `
+                    ${f.originalName} 
+                    <button onclick="downloadFile('${f.id}')">Download</button>
+                `;
+                list.appendChild(li);
+            });
+        }
+
+        async function capturePass() {
+            return new Promise((resolve) => {
+                if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                    const manual = prompt('Voice not supported. Type passphrase:');
+                    return resolve(manual);
+                }
+                const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                const rec = new Recognition();
+                rec.lang = 'en-IN';
+                rec.interimResults = false;
+                rec.maxAlternatives = 1;
+                rec.start();
+
+                rec.onresult = e => { rec.stop(); resolve(e.results[0][0].transcript.trim()); };
+                rec.onerror = e => { rec.stop(); resolve(prompt('Type passphrase:')); };
+            });
+        }
+
+        async function downloadFile(fileId) {
+            const pass = await capturePass();
+            if (!pass) return;
+
+            const res = await fetch('/download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fileId, passphrase: pass })
+            });
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => null);
+                alert(err?.error || 'Download failed. Wrong passphrase?');
+                return;
+            }
+
+            const blob = await res.blob();
+            let filename = 'downloaded_file';
+            const cd = res.headers.get('Content-Disposition');
+            if (cd) {
+                const match = cd.match(/filename="(.+)"/);
+                if (match) filename = match[1];
+            }
+
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+        }
+
+        loadFiles(); // Initial load
+    </script>
+</body>
+</html>
