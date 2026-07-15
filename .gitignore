@@ -1,4 +1,14 @@
 node_modules/
+node_modules/
+.env
+
+backend-node/uploads/
+backend-node/uploads_encrypted/
+backend-node/faces/
+
+serviceAccountKey.json
+
+*.log
 venv/
 __pycache__/
 .env
